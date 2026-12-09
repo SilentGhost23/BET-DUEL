@@ -78,6 +78,7 @@ async function boot(){
  const {data:p}=await sb.from('players').select('*').eq('sync_code',sc).maybeSingle();
  if(!p){localStorage.removeItem('bd_sync');alert('Sync code not found');return welcome()}
  me=p;
+ if(!me.notify_topic){const t='bd-'+gen(16).toLowerCase();const r=await sb.from('players').update({notify_topic:t}).eq('id',me.id);if(!r.error)me.notify_topic=t}
  const {data:b}=await sb.from('battles').select('*').eq('id',p.battle_id).single();B=b;
  try{const L=JSON.parse(localStorage.bd_list||'[]').filter(x=>x.code!==sc);L.unshift({code:sc,label:B.name+' · '+B.season});localStorage.bd_list=JSON.stringify(L.slice(0,20))}catch(e){}
  await load();await loadGames();
@@ -131,17 +132,24 @@ async function send(){
  if(!sel.team)return alert('Select a team');if(!(amt>0))return alert('Enter an amount');
  const {error}=await sb.from('challenges').insert({battle_id:B.id,game_id:g.id,game_date:g.date,home_team:g.h,away_team:g.a,from_player:me.id,to_player:opp.id,from_team:sel.team,amount:amt});
  if(error)return alert(error.message);
+ ntfy(opp,'Bet Duel · New challenge',me.name+': '+sel.team+' ('+g.a+' @ '+g.h+') · '+peso(amt));
  sel=null;alert('Request sent to '+opp.name);load();
 }
 async function answer(id,ok){
  const c=chs.find(x=>x.id===id);
  const {error}=await sb.from('challenges').update({status:ok?'accepted':'rejected',responded_at:new Date().toISOString()}).eq('id',id).eq('status','pending');
  if(error)return alert(error.message);
+ ntfy(opp,'Bet Duel · '+(ok?'Accepted':'Rejected'),me.name+(ok?' accepted':' rejected')+' your '+c.from_team+' challenge');
  if(ok){const mine=c.from_team===c.home_team?c.away_team:c.home_team,base={battle_id:B.id,challenge_id:id,game_id:c.game_id,game_date:c.game_date,amount:c.amount};
   const r=await sb.from('bets').insert([{...base,player_id:c.from_player,team:c.from_team},{...base,player_id:me.id,team:mine}]);
   if(r.error)return alert(r.error.message);}
  load();
 }
+function ntfy(to,title,msg){
+ if(!to||!to.notify_topic)return;
+ try{fetch('https://ntfy.sh/'+to.notify_topic+'/publish?'+new URLSearchParams({title,message:msg,click:location.origin+location.pathname,tags:'basketball'}),{mode:'no-cors'}).catch(()=>{})}catch(e){}
+}
+function testNtfy(){ntfy(me,'Bet Duel · Test','Gumagana ang notification mo 🏀');fxToast('Test sent')}
 function cp(t){navigator.clipboard.writeText(t).then(()=>alert('Copied'))}
 
 // ---------- awards ----------
@@ -240,6 +248,7 @@ function view(){
  const nets=n=>`<span class="${n>=0?'g':'r'}">${n>=0?'+':''}${peso(n)}</span>`;
  let bls=[];try{bls=JSON.parse(localStorage.bd_list||'[]')}catch(e){}
  const battlesCard=`<div class="card"><p class="lbl">My battles</p><div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px">${bls.map(x=>`<button class="row" style="border:0;${x.code===me.sync_code?'outline:1px solid #ff7a2f;':''}color:#e9ecf1;cursor:pointer;min-height:44px;width:100%;text-align:left" onclick="switchTo('${x.code}')"><span style="font-weight:600">${esc(x.label)}</span><span class="mut">${x.code===me.sync_code?'Current':'Open'}</span></button>`).join('')}</div><button class="btn" style="width:100%;background:#ff7a2f;color:#1a0b00" onclick="newBattle()">+ New battle</button></div>`;
+ const notifyCard=`<div class="card"><p class="lbl">Notifications</p>${me.notify_topic?`<div class="mut" style="margin-bottom:10px">I-install ang <b>ntfy</b> app, i-tap ang <b>+</b>, at i-subscribe sa topic na ito:</div><div class="num" style="font-size:20px;word-break:break-all;margin-bottom:10px">${esc(me.notify_topic)}</div><div style="display:flex;gap:10px"><button class="btn" style="flex:1;background:#262b35;color:#e9ecf1" onclick="cp('${me.notify_topic}')">Copy topic</button><button class="btn" style="flex:1;background:#262b35;color:#e9ecf1" onclick="testNtfy()">Send test</button></div>`:'<div class="mut">I-run muna ang bet-duel-notify.sql sa Supabase, tapos i-reload.</div>'}</div>`;
  const kind=c=>{if(c.status==='pending')return'pending';if(c.status==='rejected')return'done';const m=bets.find(b=>b.challenge_id===c.id&&b.player_id===me.id);return(!m||m.status==='open')?'locked':'done'};
  const cnt={all:chs.length,pending:chs.filter(c=>kind(c)==='pending').length,locked:chs.filter(c=>kind(c)==='locked').length,done:chs.filter(c=>kind(c)==='done').length},fl=chs.filter(c=>hf==='all'||kind(c)===hf);
  const may=canDeclare();
@@ -283,7 +292,7 @@ function view(){
   :`<div class="row"><div><div style="font-size:14px;font-weight:600">${g.a} @ ${g.h}</div><div class="mut">${sub}</div></div>${post?'':ch?`<button class="btn" disabled style="width:96px;background:#262b35;color:#6b7280;cursor:not-allowed">${ch.status==='pending'?'Pending':'Locked in'}</button>`:`<button class="btn" style="width:96px;background:#4cc38a;color:#06210f" onclick="pick('${g.id}')">Pick</button>`}</div>`
  }).join(''):'<div class="mut">No games on this date.</div>';
  A.innerHTML=`
- <div style="display:flex;justify-content:space-between;align-items:center"><div><div class="num" onclick="secretTap()" style="font-size:28px;letter-spacing:.04em;user-select:none;-webkit-user-select:none">BET DUEL</div><div class="mut">Season ${esc(B.season)} · ${esc(B.name)}</div></div>
+ <div style="display:flex;justify-content:space-between;align-items:center"><div><div class="num" onclick="secretTap()" onpointerdown="adDown()" onpointerup="adUp()" onpointerleave="adUp()" onpointercancel="adUp()" oncontextmenu="return false" style="font-size:28px;letter-spacing:.04em;user-select:none;-webkit-user-select:none">BET DUEL</div><div class="mut">Season ${esc(B.season)} · ${esc(B.name)}</div></div>
  <button aria-label="Notifications" onclick="document.getElementById('inbox')&&document.getElementById('inbox').scrollIntoView({behavior:'smooth'})" style="position:relative;width:44px;height:44px;border-radius:12px;border:1px solid #262b35;background:#181b22;color:#e9ecf1"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg>${inbox.length?`<span style="position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;border-radius:10px;background:#e5484d;color:#fff;font:600 12px 'Barlow';display:flex;align-items:center;justify-content:center">${inbox.length}</span>`:''}</button></div>
  ${opp?'':`<div class="card" style="border-color:#3aa0ff"><p class="lbl">Waiting for Player 2</p><div class="mut" style="margin-bottom:10px">Send them the invite link:</div><button class="btn" style="width:100%;background:#3aa0ff;color:#001a33" onclick="cp(location.origin+location.pathname+'?join=${B.invite_code}')">Copy invite link</button></div>`}
  <div class="card"><p class="lbl">Duel · Net profit</p><div style="display:flex;justify-content:space-between;align-items:flex-end">
@@ -300,6 +309,7 @@ function view(){
   <div style="display:flex;flex-direction:column;gap:10px">${sched}</div></div>
  <div class="card"><p class="lbl">My sync code</p><div class="num" style="font-size:26px;letter-spacing:.06em">${fmt(me.sync_code)}</div><div class="mut" style="margin:6px 0 10px">Ilagay ito sa "Have a sync code?" sa bagong device.</div>
   <div style="display:flex;gap:10px"><button class="btn" style="flex:1;background:#262b35;color:#e9ecf1" onclick="cp('${me.sync_code}')">Copy code</button>${me.slot===1?`<button class="btn" style="flex:1;background:#262b35;color:#e9ecf1" onclick="cp(location.origin+location.pathname+'?join=${B.invite_code}')">Copy invite link</button>`:''}</div></div>
+ ${notifyCard}
  ${battlesCard}`;
  if(aw)updRes();
  if(f){const i=$('#aq');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}}
@@ -357,7 +367,66 @@ async function sendFx(id){
  fxLast=Date.now();
  const {error}=await sb.from('trash_fx').insert({battle_id:B.id,from_player:me.id,to_player:opp.id,fx:id});
  if(error)return alert(error.message);
+ const fx=FX.find(x=>x.id===id);ntfy(opp,'😈 Trashtalk from '+me.name,fx?fx.icon+' '+fx.label:'');
  fxToast('Sent!');
 }
 boot();
+
+// ---------- ADMIN (nakatago: pindutin nang matagal ang BET DUEL title ~1.2s, o #admin sa link) ----------
+let adT=null,adTab='bets',adSel=null,adDupes=[];
+const adDown=()=>{adT=setTimeout(adminOpen,1200)},adUp=()=>clearTimeout(adT);
+const adN=id=>{const p=[me,opp].find(x=>x&&x.id===id);return p?p.name:'?'};
+const adList=()=>adTab==='bets'?bets:chs;
+const adCur=()=>adList().find(x=>String(x.id)===adSel);
+const adTs=x=>String(x.created_at||'')+String(x.id);
+function adLbl(r,raw){const e=raw?s=>s:esc,P=n=>peso(Number(n));
+ return adTab==='bets'?`${e(adN(r.player_id))} · ${e(r.team)} · ${P(r.amount)} · ${r.status} · ${e(r.game_date)}`
+ :`${e(r.game_date)} ${e(r.away_team)}@${e(r.home_team)} · ${e(adN(r.from_player))}→${e(adN(r.to_player))} · ${e(r.from_team)} ${P(r.amount)} · ${r.status}`}
+function adminOpen(){if(!me||!B||$('#adm'))return;adTab='bets';adSel=null;adDupes=[];
+ const m=document.createElement('div');m.id='adm';m.style.cssText='position:fixed;inset:0;z-index:9997;background:#0f1115;overflow-y:auto;padding:16px;color:#e9ecf1';document.body.appendChild(m);adView()}
+function adClose(){const m=$('#adm');if(m)m.remove();if(location.hash==='#admin')history.replaceState(null,'',location.pathname+location.search)}
+function adView(){const m=$('#adm');if(!m)return;
+ const L=[...adList()].sort((a,b)=>adTs(b).localeCompare(adTs(a))).slice(0,100),r=adSel&&adCur(),sty='background:#262b35;color:#e9ecf1';
+ const dp=adDupes.length?`<div class="card"><p class="lbl">Duplicates: ${adDupes.length} grupo, ${adDupes.reduce((s,g)=>s+g.length-1,0)} extra</p>${adDupes.map(g=>`<div class="mut" style="margin-bottom:6px">${g.length}× ${adLbl(g[0])}</div>`).join('')}<button class="btn" style="width:100%;background:#5a1f1f;color:#ffd6d6" onclick="adDelDup()">Delete extras (keep oldest)</button></div>`:'';
+ m.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><div class="num" style="font-size:22px">ADMIN</div><button class="btn" style="${sty}" onclick="adClose()">Close</button></div>
+ <select onchange="adTab=this.value;adSel=null;adDupes=[];adView()" style="width:100%;margin-bottom:10px"><option value="bets" ${adTab==='bets'?'selected':''}>Bets (${bets.length})</option><option value="challenges" ${adTab==='challenges'?'selected':''}>Challenges (${chs.length})</option></select>
+ <button class="btn" style="width:100%;${sty};margin-bottom:10px" onclick="adDup()">🔍 Find duplicates</button>${dp}
+ ${r?adEdit(r):''}
+ <div style="display:flex;flex-direction:column;gap:6px">${L.map(x=>`<button class="row" style="border:0;color:#e9ecf1;text-align:left;width:100%;min-height:44px;${String(x.id)===adSel?'outline:1px solid #ff7a2f':''}" onclick="adSel='${x.id}';adView()">${adLbl(x)}</button>`).join('')||'<div class="mut">Walang record</div>'}</div>`}
+function adEdit(r){const b=adTab==='bets',st=b?['open','won','lost']:['pending','accepted','rejected'];
+ return `<div class="card"><p class="lbl">Edit · ${adLbl(r)}</p><input id="ea" type="number" value="${Number(r.amount)}" placeholder="Halaga"><input id="et" value="${esc(b?r.team:r.from_team)}" placeholder="Pick (team)"><select id="es" style="width:100%;margin-bottom:10px">${st.map(s=>`<option ${s===r.status?'selected':''}>${s}</option>`).join('')}</select><div style="display:flex;gap:10px"><button class="btn" style="flex:1;background:#ff7a2f;color:#1a0b00" onclick="adSave()">Save</button><button class="btn" style="flex:1;background:#5a1f1f;color:#ffd6d6" onclick="adDel()">Delete</button></div></div>`}
+function adOk(x){if(x.error){alert(x.error.message);return false}if(!x.data||!x.data.length){alert('Walang nabago/natanggal — baka naka-block ng RLS policy sa Supabase.');return false}return true}
+const adPf=(s,a)=>s==='won'?a:s==='lost'?-a:0;
+async function adSave(){const r=adCur();if(!r)return;
+ const a=Number($('#ea').value),t=$('#et').value.trim(),s=$('#es').value;if(!(a>0)||!t)return alert('Lagyan ng tamang halaga at pick');
+ if(adTab==='bets'){
+  if(!adOk(await sb.from('bets').update({amount:a,team:t,status:s,profit:adPf(s,a),settled_at:s==='open'?null:(r.settled_at||new Date().toISOString())}).eq('id',r.id).select()))return;
+ }else{
+  if(!adOk(await sb.from('challenges').update({amount:a,from_team:t,status:s}).eq('id',r.id).select()))return;
+  for(const b of bets.filter(x=>x.challenge_id===r.id)){
+   const tm=b.player_id===r.from_player?t:(t===r.home_team?r.away_team:r.home_team);
+   await sb.from('bets').update({amount:a,team:tm,profit:adPf(b.status,a)}).eq('id',b.id);}
+ }
+ await load();adView()}
+async function adDel(){const r=adCur();if(!r)return;const b=adTab==='bets',lk=b?[]:bets.filter(x=>x.challenge_id===r.id);
+ let msg='I-delete ito?\n'+adLbl(r,1);
+ if(b&&r.status!=='open')msg+='\n\n⚠️ Naka-settle na ('+r.status+') — magbabago ang income/net ng players.';
+ if(lk.length)msg+='\n\nMade-delete din ang '+lk.length+' linked bet(s)'+(lk.some(x=>x.status!=='open')?' (may settled — magbabago ang totals)':'')+'.';
+ if(!confirm(msg))return;
+ if(lk.length){const e=await sb.from('bets').delete().eq('challenge_id',r.id);if(e.error)return alert(e.error.message)}
+ if(!adOk(await sb.from(adTab).delete().eq('id',r.id).select()))return;
+ adSel=null;await load();adView()}
+function adDup(){const b=adTab==='bets',k=b?x=>[x.challenge_id,x.player_id,x.game_id,x.team,x.amount].join('|'):x=>[x.game_id,x.from_player,x.to_player,x.from_team,x.amount].join('|'),g={};
+ adList().forEach(x=>(g[k(x)]=g[k(x)]||[]).push(x));
+ adDupes=Object.values(g).filter(a=>a.length>1).map(a=>a.sort((p,q)=>adTs(p).localeCompare(adTs(q))));
+ if(!adDupes.length)alert('Walang duplicate 👍');adView()}
+async function adDelDup(){const ex=adDupes.flatMap(g=>g.slice(1));if(!ex.length)return;
+ if(!confirm('I-delete ang '+ex.length+' extra na record (itatabi ang pinakaluma sa bawat grupo)?'))return;
+ for(const x of ex){
+  if(adTab==='challenges')await sb.from('bets').delete().eq('challenge_id',x.id);
+  const e=await sb.from(adTab).delete().eq('id',x.id).select();if(!adOk(e))break;}
+ adDupes=[];adSel=null;await load();adView()}
+function adHash(){if(location.hash==='#admin'&&me&&B&&!$('#adm'))adminOpen()}
+addEventListener('hashchange',adHash);
+let _ai=0;const _at=setInterval(()=>{adHash();if(location.hash!=='#admin'||$('#adm')||++_ai>40)clearInterval(_at)},500);
 </script></body></html>
