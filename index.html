@@ -35,7 +35,7 @@ const peso=n=>(n<0?'-':'')+'₱'+Math.abs(n).toLocaleString('en-PH');
 const gen=n=>{const c='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',a=new Uint8Array(n);crypto.getRandomValues(a);return[...a].map(x=>c[x%c.length]).join('')};
 const fmt=c=>c.replace(/(.{4})(?=.)/g,'$1-');
 let chans=[],me,opp,B,bets=[],chs=[],games=[],day=0,sel=null,per='week',hf='all',picks=[],stakes=[],results=[],pays=[],dr={mvp:[],roy:[]},damt={mvp:500,roy:500},aw=null,am='pick',aq='',NBA=[],subbed=false;
-let cu=null;
+let cu=null,gerr=false;
 const col=p=>p&&p.color==='blue'?'#6db8ff':'#ff9a5c';
 const dkey=i=>{const d=new Date();d.setDate(d.getDate()+i);return d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')};
 const dlbl=i=>{if(!i)return'Today';const d=new Date();d.setDate(d.getDate()+i);return d.toLocaleDateString('en-PH',{month:'short',day:'numeric'})};
@@ -102,14 +102,16 @@ async function load(){
  view();
 }
 async function loadGames(){
- try{
-  const get=k=>fetch('https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates='+k).then(r=>r.json()).then(r=>r.events||[]).catch(()=>[]);
-  const [p,q]=await Promise.all([get(dkey(day-1)),get(dkey(day))]);
-  const T=new Date();T.setDate(T.getDate()+day);const ds=T.toDateString(),M=new Map();
-  [...p,...q].forEach(e=>{if(new Date(e.date).toDateString()===ds)M.set(e.id,e)});
-  games=[...M.values()].sort((x,y)=>new Date(x.date)-new Date(y.date)).map(e=>{const c=e.competitions[0].competitors,h=c.find(x=>x.homeAway==='home'),a=c.find(x=>x.homeAway==='away');
-   return{id:e.id,date:e.date,state:e.status.type.state,detail:e.status.type.shortDetail,h:h.team.abbreviation,a:a.team.abbreviation,hs:h.score,as:a.score}});
- }catch(e){games=[]}
+ const get=async k=>{for(let n=0;n<2;n++){try{const r=await fetch('https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates='+k,{cache:'no-store'});if(r.ok)return(await r.json()).events||[]}catch(e){}}return null};
+ const [p,q]=await Promise.all([get(dkey(day-1)),get(dkey(day))]);
+ gerr=p===null||q===null;
+ const T=new Date();T.setDate(T.getDate()+day);const ds=T.toDateString(),M=new Map();
+ for(const e of [...(p||[]),...(q||[])]){try{
+  if(M.has(e.id)||new Date(e.date).toDateString()!==ds)continue;
+  const c=e.competitions[0].competitors,h=c.find(x=>x.homeAway==='home')||c[0],a=c.find(x=>x.homeAway==='away')||c[1],ab=x=>(x&&x.team&&x.team.abbreviation)||'TBD';
+  M.set(e.id,{id:e.id,date:e.date,state:e.status.type.state,detail:e.status.type.shortDetail,h:ab(h),a:ab(a),hs:h&&h.score,as:a&&a.score})
+ }catch(err){}}
+ games=[...M.values()].sort((x,y)=>new Date(x.date)-new Date(y.date));
  view();
 }
 async function settle(){
@@ -297,7 +299,7 @@ function view(){
    <button class="btn" style="width:100%;background:#ff7a2f;color:#1a0b00;margin-bottom:8px" onclick="send()">Send request to ${esc(nm)}</button>
    <button class="btn" style="width:100%;background:transparent;color:#8b93a1" onclick="pick('${g.id}')">Cancel</button></div>`
   :`<div class="row"><div><div style="font-size:14px;font-weight:600">${g.a} @ ${g.h}</div><div class="mut">${sub}</div></div>${post?'':ch?`<button class="btn" disabled style="width:96px;background:#262b35;color:#6b7280;cursor:not-allowed">${ch.status==='pending'?'Pending':'Locked in'}</button>`:`<button class="btn" style="width:96px;background:#4cc38a;color:#06210f" onclick="pick('${g.id}')">Pick</button>`}</div>`
- }).join(''):'<div class="mut">No games on this date.</div>';
+ }).join(''):(gerr?'<div class="mut">Hindi ma-load ang schedule. <a href="#" onclick="loadGames();return false" style="color:#ff7a2f">Retry</a></div>':'<div class="mut">No games on this date.</div>');
  A.innerHTML=`
  <div style="display:flex;justify-content:space-between;align-items:center"><div><div class="num" onclick="secretTap()" onpointerdown="adDown()" onpointerup="adUp()" onpointerleave="adUp()" onpointercancel="adUp()" oncontextmenu="return false" style="font-size:28px;letter-spacing:.04em;user-select:none;-webkit-user-select:none">BET DUEL</div><div class="mut">Season ${esc(B.season)} · ${esc(B.name)}</div></div>
  <button aria-label="Notifications" onclick="document.getElementById('inbox')&&document.getElementById('inbox').scrollIntoView({behavior:'smooth'})" style="position:relative;width:44px;height:44px;border-radius:12px;border:1px solid #262b35;background:#181b22;color:#e9ecf1"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg>${inbox.length?`<span style="position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;border-radius:10px;background:#e5484d;color:#fff;font:600 12px 'Barlow';display:flex;align-items:center;justify-content:center">${inbox.length}</span>`:''}</button></div>
@@ -444,7 +446,7 @@ function adView(){const m=$('#adm');if(!m)return;
  ${r?adEdit(r):''}
  <div style="display:flex;flex-direction:column;gap:6px">${L.map(x=>`<button class="row" style="border:0;color:#e9ecf1;text-align:left;width:100%;min-height:44px;${String(x.id)===adSel?'outline:1px solid #ff7a2f':''}" onclick="adSel='${x.id}';adView()">${adLbl(x)}</button>`).join('')||'<div class="mut">Walang record</div>'}</div>`}
 function adEdit(r){const b=adTab==='bets',st=b?['open','won','lost']:['pending','accepted','rejected'];
- return `<div class="card"><p class="lbl">Edit · ${adLbl(r)}</p><input id="ea" type="number" value="${Number(r.amount)}" placeholder="Halaga"><input id="et" value="${esc(b?r.team:r.from_team)}" placeholder="Pick (team)"><select id="es" style="width:100%;margin-bottom:10px">${st.map(s=>`<option ${s===r.status?'selected':''}>${s}</option>`).join('')}</select><div style="display:flex;gap:10px"><button class="btn" style="flex:1;background:#ff7a2f;color:#1a0b00" onclick="adSave()">Save</button><button class="btn" style="flex:1;background:#5a1f1f;color:#ffd6d6" onclick="adDel()">Delete</button></div></div>`}
+ return `<div class="card"><p class="lbl">Edit · ${adLbl(r)}</p><input id="ea" type="number" value="${Number(r.amount)}" placeholder="Halaga"><input id="et" value="${esc(b?r.team:r.from_team)}" placeholder="Pick (team)"><select id="es" style="width:100%;margin-bottom:10px">${st.map(s=>`<option ${s===r.status?'selected':''}>${s}</option>`).join('')}</select><div style="display:flex;gap:10px"><button class="btn" style="flex:1;background:#ff7a2f;color:#1a0b00" onclick="adSave()">Save</button><button class="btn" style="flex:1;background:#5a1f1f;color:#ffd6d6" onclick="adDel()">Delete</button></div>${!b&&r.status==='pending'?`<div style="display:flex;gap:10px;margin-top:10px"><button class="btn" style="flex:1;background:#1f5a34;color:#d6ffe6" onclick="adAns(1)">✅ Accept as ${esc(adN(r.to_player))}</button><button class="btn" style="flex:1;background:#5a1f1f;color:#ffd6d6" onclick="adAns(0)">❌ Reject</button></div>`:''}</div>`}
 function adOk(x){if(x.error){alert(x.error.message);return false}if(!x.data||!x.data.length){alert('Walang nabago/natanggal — baka naka-block ng RLS policy sa Supabase.');return false}return true}
 const adPf=(s,a)=>s==='won'?a:s==='lost'?-a:0;
 async function adSave(){const r=adCur();if(!r)return;
@@ -506,6 +508,14 @@ async function adFixRun(){const n=adFix.filter(f=>f.t!=='lone').length;if(!n||!c
   if(!adOk(r))break}
  adFix=[];await load();adView()}
 
+async function adAns(ok){const c=adCur();if(!c||adTab!=='challenges'||c.status!=='pending')return;
+ if(ok&&new Date(c.game_date)<=new Date()&&!confirm('Nagsimula na ang laro. I-accept pa rin?'))return;
+ if(!confirm((ok?'I-accept':'I-reject')+' para kay '+adN(c.to_player)+'?\n'+adLbl(c,1)))return;
+ if(!adOk(await sb.from('challenges').update({status:ok?'accepted':'rejected',responded_at:new Date().toISOString()}).eq('id',c.id).eq('status','pending').select()))return;
+ if(ok){const base={battle_id:B.id,challenge_id:c.id,game_id:c.game_id,game_date:c.game_date,amount:c.amount},
+  r=await sb.from('bets').insert([{...base,player_id:c.from_player,team:c.from_team},{...base,player_id:c.to_player,team:c.from_team===c.home_team?c.away_team:c.home_team}]);
+  if(r.error)return alert(r.error.message)}
+ adSel=null;await load();adView()}
 function adHash(){if(location.hash==='#admin'&&me&&B&&!$('#adm'))adminOpen()}
 addEventListener('hashchange',adHash);
 let _ai=0;const _at=setInterval(()=>{adHash();if(location.hash!=='#admin'||$('#adm')||++_ai>40)clearInterval(_at)},500);
