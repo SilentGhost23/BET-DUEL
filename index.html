@@ -437,9 +437,10 @@ function adClose(){const m=$('#adm');if(m)m.remove();if(location.hash==='#admin'
 function adView(){const m=$('#adm');if(!m)return;
  const L=[...adList()].sort((a,b)=>adTs(b).localeCompare(adTs(a))).slice(0,100),r=adSel&&adCur(),sty='background:#262b35;color:#e9ecf1';
  const dp=adDupes.length?`<div class="card"><p class="lbl">Duplicates: ${adDupes.length} grupo, ${adDupes.reduce((s,g)=>s+g.length-1,0)} extra</p>${adDupes.map(g=>`<div class="mut" style="margin-bottom:6px">${g.length}× ${adLbl(g[0])}</div>`).join('')}<button class="btn" style="width:100%;background:#5a1f1f;color:#ffd6d6" onclick="adDelDup()">Delete extras (keep oldest)</button></div>`:'';
+ const fxh=adFix.length?`<div class="card"><p class="lbl">Pair check: ${adFix.length} issue</p>${adFix.map(f=>`<div class="mut" style="margin-bottom:6px">${adFixTxt(f)}</div>`).join('')}${adFix.some(f=>f.t!=='lone')?'<button class="btn" style="width:100%;background:#ff7a2f;color:#1a0b00" onclick="adFixRun()">Fix all</button>':''}</div>`:'';
  m.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><div class="num" style="font-size:22px">ADMIN</div><button class="btn" style="${sty}" onclick="adClose()">Close</button></div>
- <select onchange="adTab=this.value;adSel=null;adDupes=[];adView()" style="width:100%;margin-bottom:10px"><option value="bets" ${adTab==='bets'?'selected':''}>Bets (${bets.length})</option><option value="challenges" ${adTab==='challenges'?'selected':''}>Challenges (${chs.length})</option></select>
- <button class="btn" style="width:100%;${sty};margin-bottom:10px" onclick="adDup()">🔍 Find duplicates</button>${dp}
+ <select onchange="adTab=this.value;adSel=null;adDupes=[];adFix=[];adView()" style="width:100%;margin-bottom:10px"><option value="bets" ${adTab==='bets'?'selected':''}>Bets (${bets.length})</option><option value="challenges" ${adTab==='challenges'?'selected':''}>Challenges (${chs.length})</option></select>
+ <button class="btn" style="width:100%;${sty};margin-bottom:10px" onclick="adDup()">🔍 Find duplicates</button><button class="btn" style="width:100%;${sty};margin-bottom:10px" onclick="adScan()">🧹 Check pairs (kulang/sobrang bets)</button>${dp}${fxh}
  ${r?adEdit(r):''}
  <div style="display:flex;flex-direction:column;gap:6px">${L.map(x=>`<button class="row" style="border:0;color:#e9ecf1;text-align:left;width:100%;min-height:44px;${String(x.id)===adSel?'outline:1px solid #ff7a2f':''}" onclick="adSel='${x.id}';adView()">${adLbl(x)}</button>`).join('')||'<div class="mut">Walang record</div>'}</div>`}
 function adEdit(r){const b=adTab==='bets',st=b?['open','won','lost']:['pending','accepted','rejected'];
@@ -462,12 +463,15 @@ async function adDel(){const r=adCur();if(!r)return;const b=adTab==='bets',lk=b?
  if(b&&r.status!=='open')msg+='\n\n⚠️ Naka-settle na ('+r.status+') — magbabago ang income/net ng players.';
  if(lk.length)msg+='\n\nMade-delete din ang '+lk.length+' linked bet(s)'+(lk.some(x=>x.status!=='open')?' (may settled — magbabago ang totals)':'')+'.';
  if(!confirm(msg))return;
+ if(b&&r.challenge_id){const sib=bets.filter(x=>x.challenge_id===r.challenge_id&&x.id!==r.id&&x.player_id!==r.player_id);
+  if(sib.length&&confirm('Burahin din ang katapat na bet?\n'+sib.map(x=>adBt(x).replace(/&amp;/g,'&')).join('\n')+'\n\nOK = burahin pareho (tama ang totals)\nCancel = ito lang ang buburahin')){const e=await sb.from('bets').delete().in('id',sib.map(x=>x.id));if(e.error)return alert(e.error.message)}}
  if(lk.length){const e=await sb.from('bets').delete().eq('challenge_id',r.id);if(e.error)return alert(e.error.message)}
  if(!adOk(await sb.from(adTab).delete().eq('id',r.id).select()))return;
  adSel=null;await load();adView()}
 function adDup(){const b=adTab==='bets',k=b?x=>[x.challenge_id,x.player_id,x.game_id,x.team,x.amount].join('|'):x=>[x.game_id,x.from_player,x.to_player,x.from_team,x.amount].join('|'),g={};
  adList().forEach(x=>(g[k(x)]=g[k(x)]||[]).push(x));
- adDupes=Object.values(g).filter(a=>a.length>1).map(a=>a.sort((p,q)=>adTs(p).localeCompare(adTs(q))));
+ const nb=x=>b?0:bets.filter(y=>y.challenge_id===x.id).length;
+ adDupes=Object.values(g).filter(a=>a.length>1).map(a=>a.sort((p,q)=>nb(q)-nb(p)||adTs(p).localeCompare(adTs(q))));
  if(!adDupes.length)alert('Walang duplicate 👍');adView()}
 async function adDelDup(){const ex=adDupes.flatMap(g=>g.slice(1));if(!ex.length)return;
  if(!confirm('I-delete ang '+ex.length+' extra na record (itatabi ang pinakaluma sa bawat grupo)?'))return;
@@ -475,6 +479,33 @@ async function adDelDup(){const ex=adDupes.flatMap(g=>g.slice(1));if(!ex.length)
   if(adTab==='challenges')await sb.from('bets').delete().eq('challenge_id',x.id);
   const e=await sb.from(adTab).delete().eq('id',x.id).select();if(!adOk(e))break;}
  adDupes=[];adSel=null;await load();adView()}
+// ---------- PAIR CHECK: kulang/sobrang bets sa duel ----------
+let adFix=[];
+const adBt=b=>esc(adN(b.player_id))+' · '+esc(b.team)+' · '+peso(Number(b.amount))+' · '+b.status;
+function adScan(){adFix=[];if(!opp)return adView();
+ const pids=[me.id,opp.id],g={};
+ bets.forEach(b=>{if(b.challenge_id)(g[b.challenge_id]=g[b.challenge_id]||[]).push(b)});
+ for(const L of Object.values(g)){
+  const by={};L.forEach(b=>(by[b.player_id]=by[b.player_id]||[]).push(b));
+  Object.values(by).forEach(a=>{a.sort((p,q)=>adTs(p).localeCompare(adTs(q)));a.slice(1).forEach(b=>adFix.push({t:'del',b}))});
+  const ids=Object.keys(by);
+  if(ids.length===1){const b=by[ids[0]][0],c=chs.find(x=>x.id===b.challenge_id);
+   if(c)adFix.push({t:'add',b,c,other:pids.find(p=>p!==b.player_id),tm:b.team===c.home_team?c.away_team:c.home_team});
+   else adFix.push({t:'lone',b})}
+ }
+ chs.filter(c=>c.status==='accepted'&&!bets.some(b=>b.challenge_id===c.id)).forEach(c=>adFix.push({t:'add2',c}));
+ if(!adFix.length)alert('Kumpleto ang lahat ng pares 👍');adView()}
+function adFixTxt(f){return f.t==='del'?'Sobrang bet: '+adBt(f.b):f.t==='add'?'Kulang ang katapat ni '+adBt(f.b)+' → gagawa ng '+esc(adN(f.other))+' · '+esc(f.tm)+' ('+(f.b.status==='won'?'lost':f.b.status==='lost'?'won':f.b.status)+')':f.t==='add2'?'Accepted pero walang bets: '+gl(f.c)+' → gagawa ng 2 bets (open)':'Bet na walang challenge (burahin mano-mano): '+adBt(f.b)}
+async function adFixRun(){const n=adFix.filter(f=>f.t!=='lone').length;if(!n||!confirm('Ayusin ang '+n+' item?'))return;
+ for(const f of adFix){let r;
+  if(f.t==='del')r=await sb.from('bets').delete().eq('id',f.b.id).select();
+  else if(f.t==='add'){const b=f.b;r=await sb.from('bets').insert({battle_id:B.id,challenge_id:b.challenge_id,game_id:b.game_id,game_date:b.game_date,amount:b.amount,player_id:f.other,team:f.tm,status:b.status==='won'?'lost':b.status==='lost'?'won':b.status,profit:-Number(b.profit||0),settled_at:b.settled_at||null}).select()}
+  else if(f.t==='add2'){const c=f.c,base={battle_id:B.id,challenge_id:c.id,game_id:c.game_id,game_date:c.game_date,amount:c.amount};
+   r=await sb.from('bets').insert([{...base,player_id:c.from_player,team:c.from_team},{...base,player_id:c.to_player,team:c.from_team===c.home_team?c.away_team:c.home_team}]).select()}
+  else continue;
+  if(!adOk(r))break}
+ adFix=[];await load();adView()}
+
 function adHash(){if(location.hash==='#admin'&&me&&B&&!$('#adm'))adminOpen()}
 addEventListener('hashchange',adHash);
 let _ai=0;const _at=setInterval(()=>{adHash();if(location.hash!=='#admin'||$('#adm')||++_ai>40)clearInterval(_at)},500);
