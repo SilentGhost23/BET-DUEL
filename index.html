@@ -28,7 +28,7 @@ input{width:100%;height:46px;border-radius:10px;border:1px solid #262b35;backgro
 const SUPABASE_URL='https://estsyaueypsufuzsetib.supabase.co';
 const SUPABASE_KEY='sb_publishable_jq6skZVY4fik2Hdxm4CNpQ_QJRkaXB0';
 // ==============================================================
-const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{global:{fetch:(u,o={})=>fetch(u,{...o,cache:'no-store'})}});
 const $=s=>document.querySelector(s), A=$('#app');
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const peso=n=>(n<0?'-':'')+'₱'+Math.abs(n).toLocaleString('en-PH');
@@ -88,14 +88,17 @@ async function boot(){
  fxCh=sb.channel('fxin_'+me.id+'_'+Date.now()).on('postgres_changes',{event:'INSERT',schema:'public',table:'trash_fx',filter:'to_player=eq.'+me.id},m=>pushFx(m.new)).subscribe();
  try{const {data:un}=await sb.from('trash_fx').select('*').eq('to_player',me.id).eq('seen',false).order('created_at',{ascending:false}).limit(5);
   if(un&&un.length){await sb.from('trash_fx').update({seen:true}).eq('to_player',me.id).eq('seen',false);if(un.length>1)fxToast(un.length+' trashtalk na dumating habang wala ka 😈');un.reverse().forEach(r=>fxQ.push(r.fx));runQ()}}catch(e){}
- if(!subbed){subbed=true;setInterval(settle,60000);setInterval(loadGames,60000)}
+ if(!subbed){subbed=true;setInterval(settle,60000);setInterval(loadGames,60000);setInterval(()=>{if(!document.hidden)load()},30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});addEventListener('online',()=>load());addEventListener('focus',()=>load())}
  settle();
 }
 async function load(){
  const {data:ps}=await sb.from('players').select('*').eq('battle_id',B.id);
  opp=ps.find(x=>x.id!==me.id);
  const [b,c,pk,st,rs,py]=await Promise.all([sb.from('bets').select('*').eq('battle_id',B.id),sb.from('challenges').select('*').eq('battle_id',B.id).order('created_at',{ascending:false}),sb.from('award_picks').select('*').eq('battle_id',B.id),sb.from('award_stakes').select('*').eq('battle_id',B.id),sb.from('award_results').select('*').eq('battle_id',B.id),sb.from('award_payouts').select('*').eq('battle_id',B.id)]);
- bets=b.data||[];chs=c.data||[];picks=pk.data||[];stakes=st.data||[];results=rs.data||[];pays=py.data||[];view();
+ bets=b.data||[];chs=c.data||[];picks=pk.data||[];stakes=st.data||[];results=rs.data||[];pays=py.data||[];
+ const exp=chs.filter(c=>c.status==='pending'&&c.game_date&&new Date(c.game_date)<=new Date());
+ if(exp.length){const u=await sb.from('challenges').update({status:'rejected',responded_at:new Date().toISOString()}).in('id',exp.map(c=>c.id)).eq('status','pending');if(!u.error)exp.forEach(c=>c.status='rejected')}
+ view();
 }
 async function loadGames(){
  try{
@@ -135,10 +138,13 @@ async function send(){
  ntfy(opp,'Bet Duel · New challenge',me.name+': '+sel.team+' ('+g.a+' @ '+g.h+') · '+peso(amt));
  sel=null;alert('Request sent to '+opp.name);load();
 }
-async function answer(id,ok){
+async function answer(id,ok){if(window._ab)return;window._ab=1;try{await answer0(id,ok)}finally{window._ab=0}}
+async function answer0(id,ok){
  const c=chs.find(x=>x.id===id);
- const {error}=await sb.from('challenges').update({status:ok?'accepted':'rejected',responded_at:new Date().toISOString()}).eq('id',id).eq('status','pending');
+ if(ok&&c&&c.game_date&&new Date(c.game_date)<=new Date()){alert('Nagsimula na ang laro — hindi na puwedeng i-accept');ok=false}
+ const {data:ud,error}=await sb.from('challenges').update({status:ok?'accepted':'rejected',responded_at:new Date().toISOString()}).eq('id',id).eq('status','pending').select();
  if(error)return alert(error.message);
+ if(!ud||!ud.length){alert('Nasagot na o na-expire na ang challenge na ito');return load()}
  ntfy(opp,'Bet Duel · '+(ok?'Accepted':'Rejected'),me.name+(ok?' accepted':' rejected')+' your '+c.from_team+' challenge');
  if(ok){const mine=c.from_team===c.home_team?c.away_team:c.home_team,base={battle_id:B.id,challenge_id:id,game_id:c.game_id,game_date:c.game_date,amount:c.amount};
   const r=await sb.from('bets').insert([{...base,player_id:c.from_player,team:c.from_team},{...base,player_id:me.id,team:mine}]);
