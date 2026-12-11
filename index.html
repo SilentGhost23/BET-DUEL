@@ -89,7 +89,7 @@ async function boot(){
  fxCh=sb.channel('fxin_'+me.id+'_'+Date.now()).on('postgres_changes',{event:'INSERT',schema:'public',table:'trash_fx',filter:'to_player=eq.'+me.id},m=>pushFx(m.new)).subscribe();
  try{const {data:un}=await sb.from('trash_fx').select('*').eq('to_player',me.id).eq('seen',false).order('created_at',{ascending:false}).limit(5);
   if(un&&un.length){await sb.from('trash_fx').update({seen:true}).eq('to_player',me.id).eq('seen',false);if(un.length>1)fxToast(un.length+' trashtalk na dumating habang wala ka 😈');un.reverse().forEach(r=>fxQ.push(r.fx));runQ()}}catch(e){}
- if(!subbed){subbed=true;setInterval(settle,60000);setInterval(loadGames,60000);setInterval(()=>{if(!document.hidden&&!cu)load()},30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});addEventListener('online',()=>load());addEventListener('focus',()=>load())}
+ if(!subbed){subbed=true;setInterval(settle,60000);settle();setInterval(loadGames,60000);setInterval(()=>{if(!document.hidden&&!cu)load()},30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});addEventListener('online',()=>load());addEventListener('focus',()=>load())}
  settle();
 }
 async function load(){
@@ -114,18 +114,30 @@ async function loadGames(){
  games=[...M.values()].sort((x,y)=>new Date(x.date)-new Date(y.date));
  view();
 }
-async function settle(){
- const open=bets.filter(b=>b.status==='open');
+let sLog=[];
+async function espnJ(urls){let err='';for(const u of urls){try{const r=await fetch(u);if(r.ok)return{j:await r.json()};err+=' HTTP '+r.status}catch(e){err+=' '+(e&&e.message||e)}}return{err:err.trim()}}
+function resOf(c,st){const t=((st||c.status||{}).type)||{};if(!t.completed)return{done:false};const cs=c.competitors||[];let w=cs.find(x=>x.winner);if(!w&&cs.length===2&&Number(cs[0].score)!==Number(cs[1].score))w=Number(cs[0].score)>Number(cs[1].score)?cs[0]:cs[1];return w?{done:true,w:w.team.abbreviation}:{done:false}}
+async function gameResult(id,gd){
+ const S='https://site.api.espn.com/apis/site/v2/sports/basketball/nba/',W='https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba/';
+ const x=await espnJ([S+'summary?event='+id,W+'summary?event='+id]);let err=x.err||'';
+ if(x.j&&x.j.header&&x.j.header.competitions)return resOf(x.j.header.competitions[0]);
+ const d=new Date(gd).getTime(),k=o=>{const t=new Date(d+o*864e5);return t.getFullYear()+String(t.getMonth()+1).padStart(2,'0')+String(t.getDate()).padStart(2,'0')};
+ for(const o of [0,-1]){const y=await espnJ([S+'scoreboard?dates='+k(o)+'&limit=100',W+'scoreboard?dates='+k(o)+'&limit=100','https://cdn.espn.com/core/nba/scoreboard?xhr=1&dates='+k(o)]);
+  if(y.err){err+=' | '+y.err;continue}
+  const ev=y.j.events||(y.j.content&&y.j.content.sbData&&y.j.content.sbData.events)||[],e=ev.find(z=>String(z.id)===String(id));
+  if(e)return resOf(e.competitions[0],e.status)}
+ return{done:false,err:err||'hindi nakita ang laro sa ESPN'}}
+async function settle(){sLog=[];let n=0;const open=bets.filter(b=>b.status==='open');
  for(const id of [...new Set(open.map(b=>b.game_id))].filter(i=>!isCx(i))){
-  try{const r=await fetch('https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event='+id).then(r=>r.json());
-   const c=r.header.competitions[0];if(!c.status.type.completed)continue;
-   const w=c.competitors.find(x=>x.winner);if(!w)continue;
-   for(const b of open.filter(x=>x.game_id===id)){const won=b.team===w.team.abbreviation;
-    await sb.from('bets').update({status:won?'won':'lost',profit:won?b.amount:-b.amount,settled_at:new Date().toISOString()}).eq('id',b.id).eq('status','open');}
-  }catch(e){}
+  const bs=open.filter(x=>x.game_id===id);
+  try{const r=await gameResult(id,bs[0].game_date);
+   if(!r.done){sLog.push(id+': '+(r.err||'wala pang final'));continue}
+   for(const b of bs){const won=b.team===r.w,u=await sb.from('bets').update({status:won?'won':'lost',profit:won?Number(b.amount):-Number(b.amount),settled_at:new Date().toISOString()}).eq('id',b.id).eq('status','open').select();
+    if(u.error)sLog.push(id+': '+u.error.message);else if(!u.data.length)sLog.push(id+': walang nabago (RLS?)');else n++}
+  }catch(e){sLog.push(id+': '+(e&&e.message||e))}
  }
- if(open.length)load();
-}
+ if(open.length)load();return n}
+async function adSettle(){const n=await settle();alert('Na-settle: '+n+(sLog.length?'\n\n'+sLog.join('\n'):''));adView()}
 
 // ---------- actions ----------
 function pick(id){sel=sel&&sel.id===id?null:{id,team:null,amt:500};view()}
@@ -442,7 +454,7 @@ function adView(){const m=$('#adm');if(!m)return;
  const fxh=adFix.length?`<div class="card"><p class="lbl">Pair check: ${adFix.length} issue</p>${adFix.map(f=>`<div class="mut" style="margin-bottom:6px">${adFixTxt(f)}</div>`).join('')}${adFix.some(f=>f.t!=='lone')?'<button class="btn" style="width:100%;background:#ff7a2f;color:#1a0b00" onclick="adFixRun()">Fix all</button>':''}</div>`:'';
  m.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><div class="num" style="font-size:22px">ADMIN</div><button class="btn" style="${sty}" onclick="adClose()">Close</button></div>
  <select onchange="adTab=this.value;adSel=null;adDupes=[];adFix=[];adView()" style="width:100%;margin-bottom:10px"><option value="bets" ${adTab==='bets'?'selected':''}>Bets (${bets.length})</option><option value="challenges" ${adTab==='challenges'?'selected':''}>Challenges (${chs.length})</option></select>
- <button class="btn" style="width:100%;${sty};margin-bottom:10px" onclick="adDup()">🔍 Find duplicates</button><button class="btn" style="width:100%;${sty};margin-bottom:10px" onclick="adScan()">🧹 Check pairs (kulang/sobrang bets)</button>${dp}${fxh}
+ <button class="btn" style="width:100%;${sty};margin-bottom:10px" onclick="adDup()">🔍 Find duplicates</button><button class="btn" style="width:100%;${sty};margin-bottom:10px" onclick="adScan()">🧹 Check pairs (kulang/sobrang bets)</button><button class="btn" style="width:100%;${sty};margin-bottom:10px" onclick="adSettle()">⚡ Auto-settle now</button>${dp}${fxh}
  ${r?adEdit(r):''}
  <div style="display:flex;flex-direction:column;gap:6px">${L.map(x=>`<button class="row" style="border:0;color:#e9ecf1;text-align:left;width:100%;min-height:44px;${String(x.id)===adSel?'outline:1px solid #ff7a2f':''}" onclick="adSel='${x.id}';adView()">${adLbl(x)}</button>`).join('')||'<div class="mut">Walang record</div>'}</div>`}
 function adEdit(r){const b=adTab==='bets',st=b?['open','won','lost']:['pending','accepted','rejected'];
